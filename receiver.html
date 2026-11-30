@@ -15,6 +15,7 @@
 <body>
 <div id="wait">슬라이드를 기다리는 중…<small>컨트롤러에서 HTML 파일을 고르면 여기에 나타납니다</small></div>
 <iframe id="f" hidden></iframe>
+<pre id="dbg" style="position:fixed;left:8px;bottom:8px;margin:0;font:14px monospace;color:#0f0;background:rgba(0,0,0,.65);padding:6px;max-width:70vw;white-space:pre-wrap;z-index:9"></pre>
 <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <script>
 const $ = s => document.querySelector(s);
@@ -30,6 +31,16 @@ function reply(o) {
   if (TEST) bc.postMessage(s);
   else if (ctx) { try { ctx.sendCustomMessage(NS, undefined, s); } catch {} }
 }
+
+const dbg = $('#dbg');
+function log(m) {
+  console.log(m);
+  dbg.textContent = (m + '\n' + dbg.textContent).slice(0, 500);
+  try { reply({ t: 'log', m }); } catch {}
+}
+addEventListener('error', e => log('ERR ' + e.message));
+addEventListener('unhandledrejection', e => log('REJ ' + e.reason));
+log('receiver loaded');
 
 const KEYS = {
   next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
@@ -52,12 +63,19 @@ function handle(raw) {
   let m; try { m = JSON.parse(raw); } catch { return; }
   switch (m.t) {
     case 'hello': reply({ t: 'ready' }); break;
-    case 'begin': cur = { id: m.id, parts: [] }; break;
-    case 'chunk': if (cur && cur.id === m.id) cur.parts[m.i] = m.d; break;
+    case 'begin': cur = { id: m.id, parts: [], got: 0 }; log('begin'); break;
+    case 'chunk':
+      if (cur && cur.id === m.id) {
+        cur.parts[m.i] = m.d; cur.got++;
+        if (cur.got % 50 === 0) log('chunks ' + cur.got);
+      }
+      break;
     case 'end':
       if (cur && cur.id === m.id) {
-        const html = cur.parts.join(''); cur = null;
-        f.onload = () => { reply({ t: 'loaded' }); };
+        const html = cur.parts.join('');
+        log('end: chunks ' + cur.got + ', ' + html.length + ' chars');
+        cur = null;
+        f.onload = () => { log('slide loaded'); reply({ t: 'loaded' }); setTimeout(() => { dbg.hidden = true; }, 6000); };
         f.srcdoc = html;
         f.hidden = false; wait.hidden = true;
       }
@@ -72,7 +90,7 @@ if (TEST) {
 } else if (window.cast && cast.framework) {
   ctx = cast.framework.CastReceiverContext.getInstance();
   ctx.addCustomMessageListener(NS, e => handle(typeof e.data === 'string' ? e.data : JSON.stringify(e.data)));
-  ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => reply({ t: 'ready' }));
+  ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
   const opts = new cast.framework.CastReceiverOptions();
   opts.disableIdleTimeout = true;
   ctx.start(opts);

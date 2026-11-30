@@ -59,6 +59,7 @@
       <span id="state" class="chip">미연결</span>
     </div>
     <progress id="prog" max="1" value="0" hidden></progress>
+    <pre id="log" hidden style="margin:0;font-size:12px;color:var(--mut);white-space:pre-wrap;max-height:160px;overflow:auto"></pre>
     <p class="sub" id="hint"></p>
   </section>
 
@@ -111,8 +112,13 @@ function setState(text, cls) { const s = $('#state'); s.textContent = text; s.cl
 function connected() { return TEST ? receiverReady : !!session; }
 function send(o) {
   const s = JSON.stringify(o);
-  if (TEST) bcOut.postMessage(s);
-  else if (session) session.sendMessage(NS, s).catch(() => {});
+  if (TEST) { bcOut.postMessage(s); return Promise.resolve(); }
+  if (session) return session.sendMessage(NS, s).catch(e => { addLog('전송 실패: ' + (e && e.code || e)); });
+  return Promise.resolve();
+}
+function addLog(m) {
+  const el = $('#log'); el.hidden = false;
+  el.textContent = m + '\n' + el.textContent.slice(0, 800);
 }
 
 async function sendDeck() {
@@ -121,17 +127,19 @@ async function sendDeck() {
   const n = Math.max(1, Math.ceil(deck.html.length / SIZE));
   const prog = $('#prog'); prog.hidden = false; prog.max = n; prog.value = 0;
   setState('전송 중…');
-  send({ t: 'begin', id });
+  addLog('전송 시작: ' + deck.html.length + '자, ' + n + '조각');
+  await send({ t: 'begin', id });
   for (let i = 0; i < n; i++) {
-    send({ t: 'chunk', id, i, d: deck.html.slice(i * SIZE, (i + 1) * SIZE) });
+    await send({ t: 'chunk', id, i, d: deck.html.slice(i * SIZE, (i + 1) * SIZE) });
     prog.value = i + 1;
-    if (i % 8 === 7) await new Promise(r => setTimeout(r, 10));
   }
-  send({ t: 'end', id });
+  await send({ t: 'end', id });
+  addLog('전송 끝');
 }
 
 function onRecv(raw) {
   let m; try { m = JSON.parse(raw); } catch { return; }
+  if (m.t === 'log') addLog('TV: ' + m.m);
   if (m.t === 'ready') { receiverReady = true; setState('연결됨', 'ok'); sendDeck(); }
   if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }
 }
