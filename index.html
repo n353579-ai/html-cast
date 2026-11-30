@@ -170,6 +170,11 @@ function bind(s) {
   session = s;
   s.addMessageListener(NS, (ns, msg) => onRecv(msg));
   setState('연결됨', 'ok');
+  try {
+    const o = s.getSessionObj();
+    addLog('[진단] 기기: ' + (o.receiver && o.receiver.friendlyName) + ' / 실행 중 앱: ' + o.displayName + ' (' + o.appId + ')');
+    addLog('[진단] 메시지 통로: ' + ((o.namespaces || []).map(n => n.name).join(', ') || '없음') + (((o.namespaces || []).some(n => n.name === NS)) ? '  ← 우리 통로 있음' : '  ← 우리 통로(' + NS + ') 없음'));
+  } catch (e) { addLog('[진단] 읽기 실패: ' + e.message); }
   send({ t: 'hello' });
 }
 
