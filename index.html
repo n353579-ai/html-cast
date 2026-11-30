@@ -57,6 +57,7 @@
     <div class="row">
       <button id="cast" disabled>캐스트 시작</button>
       <button id="cast2" class="ghost" hidden>화면 보내기(미러링)</button>
+      <button id="stop" class="ghost">연결 끊기 (TV 앱 종료)</button>
       <span id="state" class="chip">미연결</span>
     </div>
     <progress id="prog" max="1" value="0" hidden></progress>
@@ -118,8 +119,23 @@ function send(o) {
     try { pconn.send(s); } catch (e) { addLog('전송 실패: ' + e.message); }
     return new Promise(r => setTimeout(r, 5));
   }
-  if (session) return session.sendMessage(NS, o).catch(e => { addLog('전송 실패: ' + (e && e.code || e)); });
+  if (session) return session.sendMessage(NS, o).catch(e => {
+    const code = String(e && e.code || e);
+    addLog('전송 실패: ' + code);
+    if (code.toLowerCase() === 'timeout' && !send.killed) {
+      send.killed = true;
+      addLog('TV 화면이 응답하지 않아 TV 앱을 종료합니다. 잠시 뒤 "캐스트 시작"을 다시 눌러 주세요.');
+      stopAll();
+    }
+  });
   return Promise.resolve();
+}
+// TV에 남아 있는 옛 수신 화면까지 완전히 종료 (크롬캐스트는 끊기 전까지 옛 화면을 계속 씀)
+function stopAll() {
+  try { cast.framework.CastContext.getInstance().endCurrentSession(true); } catch (e) {}
+  try { if (pconn) pconn.terminate(); } catch (e) {}
+  session = null; pconn = null; receiverReady = false; send.killed = false;
+  setState('미연결');
 }
 function addLog(m) {
   const el = $('#log'); el.hidden = false;
@@ -229,6 +245,8 @@ if (TEST) {
   s.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
   document.head.appendChild(s);
 }
+
+$('#stop').onclick = () => { stopAll(); addLog('연결을 끊고 TV 앱을 종료했습니다.'); };
 
 // 화면 보내기(미러링): 등록 없이 모든 크롬캐스트에서 됨. 이 기기 Chrome이 수신 화면을 그려서 TV로 보냄
 if (!TEST && window.PresentationRequest && window.isSecureContext) {
