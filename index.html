@@ -113,7 +113,7 @@ function connected() { return TEST ? receiverReady : !!session; }
 function send(o) {
   const s = JSON.stringify(o);
   if (TEST) { bcOut.postMessage(s); return Promise.resolve(); }
-  if (session) return session.sendMessage(NS, s).catch(e => { addLog('전송 실패: ' + (e && e.code || e)); });
+  if (session) return session.sendMessage(NS, o).catch(e => { addLog('전송 실패: ' + (e && e.code || e)); });
   return Promise.resolve();
 }
 function addLog(m) {
@@ -138,7 +138,8 @@ async function sendDeck() {
 }
 
 function onRecv(raw) {
-  let m; try { m = JSON.parse(raw); } catch { return; }
+  let m; try { m = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+  if (!m) return;
   if (m.t === 'log') addLog('TV: ' + m.m);
   if (m.t === 'ready') { receiverReady = true; setState('연결됨', 'ok'); sendDeck(); }
   if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }

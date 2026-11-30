@@ -29,7 +29,7 @@ const bcIn = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 function reply(o) {
   const s = JSON.stringify(o);
   if (TEST) bc.postMessage(s);
-  else if (ctx) { try { ctx.sendCustomMessage(NS, undefined, s); } catch {} }
+  else if (ctx) { try { ctx.sendCustomMessage(NS, undefined, o); } catch (e) {} }
 }
 
 const dbg = $('#dbg');
@@ -60,7 +60,8 @@ function press(name) {
 
 let cur = null;
 function handle(raw) {
-  let m; try { m = JSON.parse(raw); } catch { return; }
+  let m; try { m = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+  if (!m) return;
   switch (m.t) {
     case 'hello': reply({ t: 'ready' }); break;
     case 'begin': cur = { id: m.id, parts: [], got: 0 }; log('begin'); break;
@@ -89,10 +90,14 @@ if (TEST) {
   reply({ t: 'ready' });
 } else if (window.cast && cast.framework) {
   ctx = cast.framework.CastReceiverContext.getInstance();
-  ctx.addCustomMessageListener(NS, e => handle(typeof e.data === 'string' ? e.data : JSON.stringify(e.data)));
+  ctx.addCustomMessageListener(NS, e => handle(e.data));
   ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
   const opts = new cast.framework.CastReceiverOptions();
   opts.disableIdleTimeout = true;
+  opts.skipPlayersLoad = true;
+  opts.skipMplLoad = true;
+  opts.customNamespaces = {};
+  opts.customNamespaces[NS] = cast.framework.system.MessageType.JSON;
   ctx.start(opts);
 }
 </script>
