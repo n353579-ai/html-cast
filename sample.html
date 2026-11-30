@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>샘플</title>
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,"Malgun Gothic",sans-serif;background:#10131a;color:#fff}
+  section{position:absolute;inset:0;display:none;place-items:center;text-align:center;font-size:6vh;padding:8vw}
+  section.on{display:grid}
+  small{display:block;font-size:3vh;opacity:.6;margin-top:2vh}
+  #n{position:fixed;right:2vw;bottom:2vh;font-size:3vh;opacity:.5}
+</style></head><body>
+<section class="on"><div>샘플 슬라이드 1<small>→ 키로 다음</small></div></section>
+<section style="background:#1d4ed8"><div>샘플 슬라이드 2<small>HTML PPT가 TV에 나옵니다</small></div></section>
+<section style="background:#047857"><div>끝<small>← 키로 이전</small></div></section>
+<div id="n"></div>
+<script>
+const s=[...document.querySelectorAll('section')]; let i=0;
+function go(d){ i=Math.max(0,Math.min(s.length-1,i+d)); s.forEach((e,j)=>e.classList.toggle('on',j===i)); n.textContent=(i+1)+' / '+s.length; }
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown') go(1);
+  else if(e.key==='ArrowLeft'||e.key==='PageUp') go(-1);
+  else if(e.key==='Home') go(-i);
+  else if(e.key==='End') go(s.length);
+});
+go(0);
+</script></body></html>

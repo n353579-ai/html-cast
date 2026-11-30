@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HTML Cast Receiver</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,"Malgun Gothic",sans-serif;cursor:none;overflow:hidden}
+  iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff}
+  #wait{position:fixed;inset:0;display:grid;place-items:center;text-align:center;font-size:4vh;line-height:1.6}
+  #wait small{display:block;font-size:2.4vh;opacity:.6}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="wait">슬라이드를 기다리는 중…<small>컨트롤러에서 HTML 파일을 고르면 여기에 나타납니다</small></div>
+<iframe id="f" hidden></iframe>
+<script>
+const $ = s => document.querySelector(s);
+const f = $('#f'), wait = $('#wait');
+const TEST = new URLSearchParams(location.search).has('test');
+const conns = new Set();
+const bc = TEST ? new BroadcastChannel('html-cast-test-r') : null;
+const bcIn = TEST ? new BroadcastChannel('html-cast-test-c') : null;
+
+function reply(o) {
+  const s = JSON.stringify(o);
+  if (TEST) bc.postMessage(s);
+  else conns.forEach(c => { try { if (c.state === 'connected') c.send(s); } catch {} });
+}
+
+const KEYS = {
+  next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
+  first: ['Home', 36], last: ['End', 35], space: [' ', 32],
+};
+function press(name) {
+  const k = KEYS[name]; const w = f.contentWindow;
+  if (!k || !w) return;
+  const target = w.document.body || w.document;
+  for (const type of ['keydown', 'keyup']) {
+    target.dispatchEvent(new w.KeyboardEvent(type, {
+      key: k[0], code: k[0] === ' ' ? 'Space' : k[0], keyCode: k[1], which: k[1],
+      bubbles: true, cancelable: true,
+    }));
+  }
+}
+
+let cur = null;
+function handle(raw) {
+  let m; try { m = JSON.parse(raw); } catch { return; }
+  switch (m.t) {
+    case 'hello': reply({ t: 'ready' }); break;
+    case 'begin': cur = { id: m.id, parts: [] }; break;
+    case 'chunk': if (cur && cur.id === m.id) cur.parts[m.i] = m.d; break;
+    case 'end':
+      if (cur && cur.id === m.id) {
+        const html = cur.parts.join(''); cur = null;
+        f.onload = () => { reply({ t: 'loaded' }); };
+        f.srcdoc = html;
+        f.hidden = false; wait.hidden = true;
+      }
+      break;
+    case 'key': press(m.k); break;
+  }
+}
+
+function attach(c) {
+  conns.add(c);
+  c.onmessage = e => handle(e.data);
+  c.onclose = c.onterminate = () => conns.delete(c);
+  reply({ t: 'ready' });
+}
+
+if (TEST) {
+  bcIn.onmessage = e => handle(e.data);
+  reply({ t: 'ready' });
+} else if (navigator.presentation && navigator.presentation.receiver) {
+  navigator.presentation.receiver.connectionList.then(list => {
+    list.connections.forEach(attach);
+    list.onconnectionavailable = e => attach(e.connection);
+  });
+}
+</script>
+</body>
+</html>

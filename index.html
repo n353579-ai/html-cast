@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HTML 슬라이드 캐스트</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mut:#8b91a1;--acc:#4f8cff;--ok:#3ecf8e;--bad:#ff6b6b;--line:#2a2e38}
+  @media (prefers-color-scheme: light){:root{--bg:#f4f5f8;--card:#fff;--fg:#14161c;--mut:#667085;--acc:#2563eb;--ok:#0a9d62;--bad:#d33;--line:#dde0e7}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,"Malgun Gothic",sans-serif}
+  main{max-width:960px;margin:0 auto;padding:20px 16px 48px;display:grid;gap:16px}
+  h1{font-size:22px;margin:8px 0 0}
+  p.sub{margin:0;color:var(--mut);font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+  h2{font-size:15px;margin:0;color:var(--mut);font-weight:600}
+  #drop{border:2px dashed var(--line);border-radius:12px;padding:24px;text-align:center;color:var(--mut);cursor:pointer}
+  #drop.on{border-color:var(--acc);color:var(--fg)}
+  #drop b{color:var(--fg)}
+  button{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--acc);color:#fff;cursor:pointer}
+  button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .chip{padding:4px 10px;border-radius:99px;background:var(--line);font-size:13px}
+  .chip.ok{background:color-mix(in srgb,var(--ok) 25%,transparent);color:var(--ok)}
+  .chip.bad{background:color-mix(in srgb,var(--bad) 25%,transparent);color:var(--bad)}
+  .remote{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+  .remote button{font-size:22px;padding:26px 0}
+  .mini{display:flex;gap:8px}
+  .mini button{flex:1;padding:8px}
+  #prev{width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:10px;background:#fff}
+  progress{width:100%}
+  details{font-size:13px;color:var(--mut)}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>HTML 슬라이드 캐스트</h1>
+    <p class="sub">HTML로 만든 PPT를 크롬캐스트 TV로 보내고, 이 화면을 리모컨으로 씁니다.</p>
+  </div>
+
+  <section class="card">
+    <h2>1. 슬라이드 고르기</h2>
+    <label id="drop">
+      <input id="file" type="file" accept=".html,.htm,text/html" hidden>
+      <b>HTML 파일</b>을 끌어놓거나 눌러서 선택<br>
+      <span id="fname">선택된 파일 없음</span>
+    </label>
+    <div class="row"><button class="ghost" id="sample">샘플로 해보기</button></div>
+    <p class="sub">이미지·CSS·JS가 파일 안에 들어 있는 단일 HTML이어야 합니다.</p>
+  </section>
+
+  <section class="card">
+    <h2>2. 크롬캐스트로 보내기</h2>
+    <div class="row">
+      <button id="cast" disabled>캐스트 시작</button>
+      <span id="state" class="chip">미연결</span>
+    </div>
+    <progress id="prog" max="1" value="0" hidden></progress>
+    <p class="sub" id="hint"></p>
+  </section>
+
+  <section class="card">
+    <h2>3. 리모컨 <span class="sub">(키보드 ← → Space PgUp PgDn 도 됩니다)</span></h2>
+    <div class="remote">
+      <button class="ghost" data-k="prev">◀ 이전</button>
+      <button data-k="next">다음 ▶</button>
+    </div>
+    <div class="mini">
+      <button class="ghost" data-k="first">처음</button>
+      <button class="ghost" data-k="last">끝</button>
+    </div>
+    <iframe id="prev" sandbox="allow-scripts allow-same-origin" title="미리보기"></iframe>
+    <p class="sub">위 미리보기는 TV와 같은 키 입력을 받아 비슷하게 따라갑니다. 정확한 화면은 TV를 보세요.</p>
+  </section>
+
+  <details>
+    <summary>개발용 테스트 모드</summary>
+    <p>주소 뒤에 <code>?test</code> 를 붙이면 캐스트 대신 새 창(receiver.html?test)으로 전송합니다.</p>
+  </details>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const TEST = new URLSearchParams(location.search).has('test');
+const bcOut = TEST ? new BroadcastChannel('html-cast-test-c') : null;
+const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
+const RECEIVER = new URL('receiver.html', location.href).href;
+let deck = null, conn = null, req = null, receiverReady = false;
+
+const KEYS = {
+  next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
+  first: ['Home', 36], last: ['End', 35], space: [' ', 32],
+};
+function press(frame, name) {
+  const k = KEYS[name]; const w = frame.contentWindow;
+  if (!k || !w || !w.document) return;
+  const target = w.document.body || w.document;
+  for (const type of ['keydown', 'keyup']) {
+    target.dispatchEvent(new w.KeyboardEvent(type, {
+      key: k[0], code: k[0] === ' ' ? 'Space' : k[0], keyCode: k[1], which: k[1],
+      bubbles: true, cancelable: true,
+    }));
+  }
+}
+
+function setState(text, cls) { const s = $('#state'); s.textContent = text; s.className = 'chip ' + (cls || ''); }
+function connected() { return TEST ? receiverReady : (conn && conn.state === 'connected'); }
+function send(o) {
+  const s = JSON.stringify(o);
+  if (TEST) bcOut.postMessage(s);
+  else if (conn && conn.state === 'connected') conn.send(s);
+}
+
+async function sendDeck() {
+  if (!deck || !connected()) return;
+  const id = Date.now(), SIZE = 12000;
+  const n = Math.max(1, Math.ceil(deck.html.length / SIZE));
+  const prog = $('#prog'); prog.hidden = false; prog.max = n; prog.value = 0;
+  setState('전송 중…');
+  send({ t: 'begin', id });
+  for (let i = 0; i < n; i++) {
+    send({ t: 'chunk', id, i, d: deck.html.slice(i * SIZE, (i + 1) * SIZE) });
+    prog.value = i + 1;
+    if (i % 8 === 7) await new Promise(r => setTimeout(r, 10));
+  }
+  send({ t: 'end', id });
+}
+
+function onRecv(raw) {
+  let m; try { m = JSON.parse(raw); } catch { return; }
+  if (m.t === 'ready') { receiverReady = true; setState('연결됨', 'ok'); sendDeck(); }
+  if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }
+}
+
+function bind(c) {
+  conn = c;
+  c.onmessage = e => onRecv(e.data);
+  c.onclose = c.onterminate = () => { receiverReady = false; setState('연결 끊김', 'bad'); };
+  setState('연결됨', 'ok');
+  send({ t: 'hello' });
+}
+
+function loadDeck(name, html) {
+  deck = { name, html };
+  $('#fname').textContent = name + ' (' + Math.round(html.length / 1024) + ' KB)';
+  $('#prev').srcdoc = html;
+  if (connected()) sendDeck();
+}
+
+// file input / drag & drop
+const drop = $('#drop');
+$('#file').onchange = async e => { const f = e.target.files[0]; if (f) loadDeck(f.name, await f.text()); };
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('on'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('on'); }));
+drop.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; if (f) loadDeck(f.name, await f.text()); });
+$('#sample').onclick = async () => {
+  try { loadDeck('sample.html', await (await fetch('sample.html')).text()); }
+  catch { alert('샘플을 불러오지 못했습니다. 파일을 직접 선택해 주세요.'); }
+};
+
+// remote
+function remote(k) { send({ t: 'key', k }); press($('#prev'), k); }
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => remote(b.dataset.k));
+document.addEventListener('keydown', e => {
+  const map = { ArrowRight: 'next', PageDown: 'next', ' ': 'next', ArrowLeft: 'prev', PageUp: 'prev', Home: 'first', End: 'last' };
+  const k = map[e.key];
+  if (k && !e.target.matches('input')) { e.preventDefault(); remote(k); }
+});
+
+// cast
+if (TEST) {
+  $('#cast').disabled = false;
+  $('#cast').textContent = '테스트 창 열기';
+  $('#cast').onclick = () => { window.open('receiver.html?test', 'htmlcast-recv'); };
+  bcIn.onmessage = e => onRecv(e.data);
+  $('#hint').textContent = '테스트 모드: 새 창을 열면 같은 브라우저 안에서 전송됩니다.';
+} else if (!window.PresentationRequest) {
+  $('#hint').textContent = '이 브라우저는 캐스트(Presentation API)를 지원하지 않습니다. PC나 안드로이드의 Chrome으로 열어 주세요.';
+} else if (!window.isSecureContext) {
+  $('#hint').textContent = 'https 주소에서만 동작합니다. (GitHub Pages 등에 올려 주세요)';
+} else {
+  req = new PresentationRequest([RECEIVER]);
+  navigator.presentation.defaultRequest = req;
+  req.addEventListener('connectionavailable', e => bind(e.connection));
+  req.getAvailability().then(a => {
+    const upd = () => { $('#cast').disabled = !a.value; $('#hint').textContent = a.value ? '' : '같은 Wi-Fi에서 크롬캐스트를 찾는 중입니다…'; };
+    upd(); a.onchange = upd;
+  }).catch(() => { $('#cast').disabled = false; });
+  $('#cast').onclick = async () => {
+    try { bind(await req.start()); }
+    catch (err) { if (err.name !== 'NotAllowedError' && err.name !== 'AbortError') $('#hint').textContent = '연결 실패: ' + err.message; }
+  };
+}
+</script>
+</body>
+</html>
