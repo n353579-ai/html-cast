@@ -88,7 +88,7 @@ const TEST = new URLSearchParams(location.search).has('test');
 const bcOut = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const NS = 'urn:x-cast:com.htmlcast';
-const APP_ID = new URLSearchParams(location.search).get('app') || 'APP_ID_HERE';
+const APP_ID = new URLSearchParams(location.search).get('app') || '115C4F1E';
 let deck = null, session = null, receiverReady = false;
 
 const KEYS = {
