@@ -87,8 +87,9 @@ const $ = s => document.querySelector(s);
 const TEST = new URLSearchParams(location.search).has('test');
 const bcOut = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
-const RECEIVER = new URL('receiver.html', location.href).href;
-let deck = null, conn = null, req = null, receiverReady = false;
+const NS = 'urn:x-cast:com.htmlcast';
+const APP_ID = new URLSearchParams(location.search).get('app') || 'APP_ID_HERE';
+let deck = null, session = null, receiverReady = false;
 
 const KEYS = {
   next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
@@ -107,11 +108,11 @@ function press(frame, name) {
 }
 
 function setState(text, cls) { const s = $('#state'); s.textContent = text; s.className = 'chip ' + (cls || ''); }
-function connected() { return TEST ? receiverReady : (conn && conn.state === 'connected'); }
+function connected() { return TEST ? receiverReady : !!session; }
 function send(o) {
   const s = JSON.stringify(o);
   if (TEST) bcOut.postMessage(s);
-  else if (conn && conn.state === 'connected') conn.send(s);
+  else if (session) session.sendMessage(NS, s).catch(() => {});
 }
 
 async function sendDeck() {
@@ -135,10 +136,9 @@ function onRecv(raw) {
   if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }
 }
 
-function bind(c) {
-  conn = c;
-  c.onmessage = e => onRecv(e.data);
-  c.onclose = c.onterminate = () => { receiverReady = false; setState('연결 끊김', 'bad'); };
+function bind(s) {
+  session = s;
+  s.addMessageListener(NS, (ns, msg) => onRecv(msg));
   setState('연결됨', 'ok');
   send({ t: 'hello' });
 }
@@ -177,22 +177,32 @@ if (TEST) {
   $('#cast').onclick = () => { window.open('receiver.html?test', 'htmlcast-recv'); };
   bcIn.onmessage = e => onRecv(e.data);
   $('#hint').textContent = '테스트 모드: 새 창을 열면 같은 브라우저 안에서 전송됩니다.';
-} else if (!window.PresentationRequest) {
-  $('#hint').textContent = '이 브라우저는 캐스트(Presentation API)를 지원하지 않습니다. PC나 안드로이드의 Chrome으로 열어 주세요.';
-} else if (!window.isSecureContext) {
-  $('#hint').textContent = 'https 주소에서만 동작합니다. (GitHub Pages 등에 올려 주세요)';
+} else if (!/Chrome|Chromium|Edg/.test(navigator.userAgent)) {
+  $('#hint').textContent = '캐스트는 Chrome(PC/안드로이드)에서만 됩니다.';
 } else {
-  req = new PresentationRequest([RECEIVER]);
-  navigator.presentation.defaultRequest = req;
-  req.addEventListener('connectionavailable', e => bind(e.connection));
-  req.getAvailability().then(a => {
-    const upd = () => { $('#cast').disabled = !a.value; $('#hint').textContent = a.value ? '' : '같은 Wi-Fi에서 크롬캐스트를 찾는 중입니다…'; };
-    upd(); a.onchange = upd;
-  }).catch(() => { $('#cast').disabled = false; });
-  $('#cast').onclick = async () => {
-    try { bind(await req.start()); }
-    catch (err) { if (err.name !== 'NotAllowedError' && err.name !== 'AbortError') $('#hint').textContent = '연결 실패: ' + err.message; }
+  $('#hint').textContent = '캐스트 SDK 불러오는 중…';
+  window['__onGCastApiAvailable'] = ok => {
+    if (!ok) { $('#hint').textContent = '캐스트 SDK를 사용할 수 없습니다.'; return; }
+    const ctx = cast.framework.CastContext.getInstance();
+    ctx.setOptions({
+      receiverApplicationId: APP_ID,
+      autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
+    });
+    $('#cast').disabled = false;
+    $('#hint').textContent = '';
+    ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, e => {
+      const S = cast.framework.SessionState;
+      if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) bind(ctx.getCurrentSession());
+      if (e.sessionState === S.SESSION_ENDED) { session = null; receiverReady = false; setState('연결 끊김', 'bad'); }
+    });
+    $('#cast').onclick = async () => {
+      const r = await ctx.requestSession();
+      if (r && r !== 'cancel') $('#hint').textContent = '연결 실패: ' + r;
+    };
   };
+  const s = document.createElement('script');
+  s.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
+  document.head.appendChild(s);
 }
 </script>
 </body>

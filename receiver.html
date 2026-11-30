@@ -15,18 +15,20 @@
 <body>
 <div id="wait">슬라이드를 기다리는 중…<small>컨트롤러에서 HTML 파일을 고르면 여기에 나타납니다</small></div>
 <iframe id="f" hidden></iframe>
+<script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const f = $('#f'), wait = $('#wait');
 const TEST = new URLSearchParams(location.search).has('test');
-const conns = new Set();
+const NS = 'urn:x-cast:com.htmlcast';
+let ctx = null;
 const bc = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const bcIn = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 
 function reply(o) {
   const s = JSON.stringify(o);
   if (TEST) bc.postMessage(s);
-  else conns.forEach(c => { try { if (c.state === 'connected') c.send(s); } catch {} });
+  else if (ctx) { try { ctx.sendCustomMessage(NS, undefined, s); } catch {} }
 }
 
 const KEYS = {
@@ -64,21 +66,16 @@ function handle(raw) {
   }
 }
 
-function attach(c) {
-  conns.add(c);
-  c.onmessage = e => handle(e.data);
-  c.onclose = c.onterminate = () => conns.delete(c);
-  reply({ t: 'ready' });
-}
-
 if (TEST) {
   bcIn.onmessage = e => handle(e.data);
   reply({ t: 'ready' });
-} else if (navigator.presentation && navigator.presentation.receiver) {
-  navigator.presentation.receiver.connectionList.then(list => {
-    list.connections.forEach(attach);
-    list.onconnectionavailable = e => attach(e.connection);
-  });
+} else if (window.cast && cast.framework) {
+  ctx = cast.framework.CastReceiverContext.getInstance();
+  ctx.addCustomMessageListener(NS, e => handle(typeof e.data === 'string' ? e.data : JSON.stringify(e.data)));
+  ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => reply({ t: 'ready' }));
+  const opts = new cast.framework.CastReceiverOptions();
+  opts.disableIdleTimeout = true;
+  ctx.start(opts);
 }
 </script>
 </body>
