@@ -189,7 +189,18 @@ if (TEST) {
       autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
     });
     $('#cast').disabled = false;
-    $('#hint').textContent = '';
+    const CS = cast.framework.CastState;
+    const showCast = st => {
+      const m = {
+        [CS.NO_DEVICES_AVAILABLE]: '[상태] 이 앱을 받을 수 있는 크롬캐스트를 못 찾았습니다 (NO_DEVICES_AVAILABLE)',
+        [CS.NOT_CONNECTED]: '[상태] 크롬캐스트를 찾았습니다. 캐스트 시작을 누르세요 (NOT_CONNECTED)',
+        [CS.CONNECTING]: '[상태] 연결 중 (CONNECTING)',
+        [CS.CONNECTED]: '[상태] 연결됨 (CONNECTED)',
+      };
+      $('#hint').textContent = m[st] || '[상태] ' + st;
+    };
+    showCast(ctx.getCastState());
+    ctx.addEventListener(cast.framework.CastContextEventType.CAST_STATE_CHANGED, e => showCast(e.castState));
     ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, e => {
       const S = cast.framework.SessionState;
       if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) bind(ctx.getCurrentSession());
