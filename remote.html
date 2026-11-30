@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>슬라이드 리모컨</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mut:#8b91a1;--acc:#4f8cff;--ok:#3ecf8e;--bad:#ff6b6b;--line:#2a2e38}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,"Malgun Gothic",sans-serif;overscroll-behavior:none}
+  body{display:grid;grid-template-rows:auto 1fr auto;gap:12px;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+  #top{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .chip{padding:4px 12px;border-radius:99px;background:var(--line);font-size:14px}
+  .chip.ok{background:color-mix(in srgb,var(--ok) 25%,transparent);color:var(--ok)}
+  .chip.bad{background:color-mix(in srgb,var(--bad) 25%,transparent);color:var(--bad)}
+  #pad{display:grid;grid-template-columns:1fr 2fr;gap:12px;min-height:0}
+  button{font:inherit;border:0;border-radius:18px;color:#fff;background:var(--acc);font-size:min(9vw,40px);touch-action:manipulation}
+  button:active{filter:brightness(.8)}
+  #prev{background:var(--card);border:1px solid var(--line);color:var(--fg)}
+  #mini{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  #mini button{background:transparent;border:1px solid var(--line);color:var(--fg);font-size:18px;padding:14px;border-radius:14px}
+  #codebox{display:none;gap:8px}
+  #codebox input{flex:1;font:inherit;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+  #codebox button{font-size:16px;padding:12px 18px;border-radius:12px}
+  .hint{font-size:13px;color:var(--mut);text-align:center}
+</style>
+</head>
+<body>
+<div id="top"><strong>슬라이드 리모컨</strong><span id="st" class="chip">연결 중…</span></div>
+<div id="pad">
+  <button id="prev">◀<br>이전</button>
+  <button id="next">다음 ▶</button>
+</div>
+<div>
+  <div id="codebox"><input id="code" placeholder="PC 화면의 코드" autocapitalize="none" autocomplete="off"><button id="go">연결</button></div>
+  <div id="mini"><button id="first">처음</button><button id="last">끝</button></div>
+  <p class="hint">화면을 켜 둔 채로 쓰세요. PC 화면의 QR로 열면 자동 연결됩니다.</p>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+let code = (location.hash || '').replace('#', '').trim();
+let peer = null, conn = null, timer = null, lock = null;
+
+function st(t, cls) { const e = $('#st'); e.textContent = t; e.className = 'chip ' + (cls || ''); }
+
+async function keepAwake() {
+  try { if (navigator.wakeLock && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+function connect() {
+  clearTimeout(timer);
+  if (!code) { $('#codebox').style.display = 'flex'; st('코드를 입력하세요', 'bad'); return; }
+  if (!window.Peer) { st('리모컨 부품을 못 불러왔어요 (인터넷 확인)', 'bad'); return; }
+  try { if (peer) peer.destroy(); } catch (e) {}
+  st('연결 중…');
+  peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect('hc-' + code, { reliable: true });
+    conn.on('open', () => { st('연결됨', 'ok'); keepAwake(); });
+    conn.on('close', () => { st('끊김 · 다시 연결 중…', 'bad'); timer = setTimeout(connect, 1500); });
+    conn.on('error', () => { st('오류 · 다시 연결 중…', 'bad'); timer = setTimeout(connect, 2500); });
+  });
+  peer.on('error', e => {
+    st(e.type === 'peer-unavailable' ? 'PC 화면을 못 찾았어요 · 코드/PC 확인' : '오류: ' + e.type, 'bad');
+    timer = setTimeout(connect, 3000);
+  });
+}
+
+function send(k) {
+  if (conn && conn.open) { conn.send({ k }); if (navigator.vibrate) navigator.vibrate(15); }
+  else st('아직 연결 안 됨', 'bad');
+}
+$('#next').onclick = () => send('next');
+$('#prev').onclick = () => send('prev');
+$('#first').onclick = () => send('first');
+$('#last').onclick = () => send('last');
+$('#go').onclick = () => { code = $('#code').value.trim(); if (code) { location.hash = code; $('#codebox').style.display = 'none'; connect(); } };
+addEventListener('keydown', e => {
+  const m = { ArrowRight: 'next', PageDown: 'next', ' ': 'next', ArrowLeft: 'prev', PageUp: 'prev', Home: 'first', End: 'last' }[e.key];
+  if (m) { e.preventDefault(); send(m); }
+});
+connect();
+</script>
+</body>
+</html>
