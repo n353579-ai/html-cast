@@ -56,6 +56,7 @@
     <h2>2. 크롬캐스트로 보내기</h2>
     <div class="row">
       <button id="cast" disabled>캐스트 시작</button>
+      <button id="cast2" class="ghost" hidden>화면 보내기(미러링)</button>
       <span id="state" class="chip">미연결</span>
     </div>
     <progress id="prog" max="1" value="0" hidden></progress>
@@ -90,7 +91,7 @@ const bcOut = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const NS = 'urn:x-cast:com.htmlcast';
 const APP_ID = new URLSearchParams(location.search).get('app') || '115C4F1E';
-let deck = null, session = null, receiverReady = false;
+let deck = null, session = null, pconn = null, receiverReady = false;
 
 const KEYS = {
   next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
@@ -109,10 +110,14 @@ function press(frame, name) {
 }
 
 function setState(text, cls) { const s = $('#state'); s.textContent = text; s.className = 'chip ' + (cls || ''); }
-function connected() { return TEST ? receiverReady : !!session; }
+function connected() { return TEST ? receiverReady : (!!session || !!(pconn && pconn.state === 'connected')); }
 function send(o) {
   const s = JSON.stringify(o);
   if (TEST) { bcOut.postMessage(s); return Promise.resolve(); }
+  if (pconn && pconn.state === 'connected') {
+    try { pconn.send(s); } catch (e) { addLog('전송 실패: ' + e.message); }
+    return new Promise(r => setTimeout(r, 5));
+  }
   if (session) return session.sendMessage(NS, o).catch(e => { addLog('전송 실패: ' + (e && e.code || e)); });
   return Promise.resolve();
 }
@@ -223,6 +228,24 @@ if (TEST) {
   const s = document.createElement('script');
   s.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
   document.head.appendChild(s);
+}
+
+// 화면 보내기(미러링): 등록 없이 모든 크롬캐스트에서 됨. 이 기기 Chrome이 수신 화면을 그려서 TV로 보냄
+if (!TEST && window.PresentationRequest && window.isSecureContext) {
+  const b = $('#cast2'); b.hidden = false;
+  b.onclick = async () => {
+    try {
+      const req = new PresentationRequest([new URL('receiver.html?present=1', location.href).href]);
+      const c = await req.start();
+      pconn = c;
+      c.onmessage = e => onRecv(e.data);
+      c.onclose = c.onterminate = () => { pconn = null; receiverReady = false; setState('연결 끊김', 'bad'); };
+      setState('연결됨', 'ok');
+      send({ t: 'hello' });
+    } catch (err) {
+      if (err.name !== 'NotAllowedError' && err.name !== 'AbortError') addLog('화면 보내기 실패: ' + err.message);
+    }
+  };
 }
 </script>
 </body>

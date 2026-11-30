@@ -16,12 +16,13 @@
 <div id="wait">슬라이드를 기다리는 중…<small>컨트롤러에서 HTML 파일을 고르면 여기에 나타납니다</small></div>
 <iframe id="f" hidden></iframe>
 <pre id="dbg" style="position:fixed;left:8px;bottom:8px;margin:0;font:14px monospace;color:#0f0;background:rgba(0,0,0,.65);padding:6px;max-width:70vw;white-space:pre-wrap;z-index:9"></pre>
-<script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const f = $('#f'), wait = $('#wait');
 const TEST = new URLSearchParams(location.search).has('test');
 const NS = 'urn:x-cast:com.htmlcast';
+const PRESENT = new URLSearchParams(location.search).has('present');
+const pconns = new Set();
 let ctx = null;
 const bc = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const bcIn = TEST ? new BroadcastChannel('html-cast-test-c') : null;
@@ -29,14 +30,17 @@ const bcIn = TEST ? new BroadcastChannel('html-cast-test-c') : null;
 function reply(o) {
   const s = JSON.stringify(o);
   if (TEST) bc.postMessage(s);
-  else if (ctx) { try { ctx.sendCustomMessage(NS, undefined, o); } catch (e) {} }
+  else {
+    if (ctx) { try { ctx.sendCustomMessage(NS, undefined, o); } catch (e) {} }
+    pconns.forEach(c => { try { if (c.state === 'connected') c.send(s); } catch (e) {} });
+  }
 }
 
 const dbg = $('#dbg');
 function log(m) {
   console.log(m);
   dbg.textContent = (m + '\n' + dbg.textContent).slice(0, 500);
-  try { reply({ t: 'log', m }); } catch {}
+  try { reply({ t: 'log', m }); } catch (e) {}
 }
 addEventListener('error', e => log('ERR ' + e.message));
 addEventListener('unhandledrejection', e => log('REJ ' + e.reason));
@@ -88,17 +92,34 @@ function handle(raw) {
 if (TEST) {
   bcIn.onmessage = e => handle(e.data);
   reply({ t: 'ready' });
-} else if (window.cast && cast.framework) {
-  ctx = cast.framework.CastReceiverContext.getInstance();
-  ctx.addCustomMessageListener(NS, e => handle(e.data));
-  ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
-  const opts = new cast.framework.CastReceiverOptions();
-  opts.disableIdleTimeout = true;
-  opts.skipPlayersLoad = true;
-  opts.skipMplLoad = true;
-  opts.customNamespaces = {};
-  opts.customNamespaces[NS] = cast.framework.system.MessageType.JSON;
-  ctx.start(opts);
+} else if (PRESENT) {
+  // 화면 보내기(미러링): 등록 없이 모든 크롬캐스트에서 됨. 폰/PC 크롬이 이 화면을 그려서 TV로 보냄
+  log('present mode');
+  const add = c => {
+    pconns.add(c);
+    c.onmessage = e => handle(e.data);
+    c.onclose = c.onterminate = () => pconns.delete(c);
+    reply({ t: 'ready' });
+  };
+  if (navigator.presentation && navigator.presentation.receiver) {
+    navigator.presentation.receiver.connectionList.then(list => {
+      list.connections.forEach(add);
+      list.onconnectionavailable = e => add(e.connection);
+    });
+  }
+} else {
+  // 노올자(TV로 잘 뜨는 앱)와 같은 방식: 캐스트 수신 스크립트를 https 전체 주소로 불러온 뒤 start
+  const s = document.createElement('script');
+  s.src = 'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js';
+  s.onerror = () => log('ERR cast script load failed');
+  s.onload = () => {
+    ctx = cast.framework.CastReceiverContext.getInstance();
+    ctx.addCustomMessageListener(NS, e => handle(e.data));
+    ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
+    ctx.start({ disableIdleTimeout: true, customNamespaces: { [NS]: cast.framework.system.MessageType.JSON } });
+    log('cast started');
+  };
+  document.head.appendChild(s);
 }
 </script>
 </body>
