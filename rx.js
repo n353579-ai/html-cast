@@ -49,6 +49,7 @@ function handle(raw) {
   if (!m) return;
   switch (m.t) {
     case 'hello': reply({ t: 'ready' }); break;
+    case 'ping': reply({ t: 'pong' }); break;
     case 'begin': cur = { id: m.id, parts: [], got: 0 }; log('begin'); break;
     case 'chunk':
       if (cur && cur.id === m.id) {
@@ -99,6 +100,8 @@ if (TEST) {
     ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
     ctx.start({ disableIdleTimeout: true, customNamespaces: { [NS]: cast.framework.system.MessageType.JSON } });
     log('cast started');
+    // 아무 일 없다고 정리되지 않도록 주기적으로 상태 갱신
+    setInterval(function () { try { ctx.setApplicationState('슬라이드 표시 중'); } catch (e) {} }, 30000);
   };
   document.head.appendChild(s);
 }

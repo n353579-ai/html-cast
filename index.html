@@ -107,6 +107,7 @@ const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const NS = 'urn:x-cast:com.htmlcast';
 const APP_ID = '115C4F1E';
 let deck = null, session = null, pconn = null, receiverReady = false;
+let lastSessionId = null, userStopped = false, resuming = false, pingFail = 0, wl = null;
 
 const KEYS = {
   next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
@@ -134,13 +135,7 @@ function send(o) {
     return new Promise(r => setTimeout(r, 5));
   }
   if (session) return session.sendMessage(NS, o).catch(e => {
-    const code = String(e && e.code || e);
-    addLog('전송 실패: ' + code);
-    if (code.toLowerCase() === 'timeout' && !send.killed) {
-      send.killed = true;
-      addLog('TV 화면이 응답하지 않아 TV 앱을 종료합니다. 잠시 뒤 "캐스트 시작"을 다시 눌러 주세요.');
-      stopAll();
-    }
+    addLog('전송 실패: ' + String(e && e.code || e));
   });
   return Promise.resolve();
 }
@@ -148,7 +143,8 @@ function send(o) {
 function stopAll() {
   try { cast.framework.CastContext.getInstance().endCurrentSession(true); } catch (e) {}
   try { if (pconn) pconn.terminate(); } catch (e) {}
-  session = null; pconn = null; receiverReady = false; send.killed = false;
+  userStopped = true;
+  session = null; pconn = null; receiverReady = false;
   setState('미연결');
 }
 function addLog(m) {
@@ -180,8 +176,40 @@ function onRecv(raw) {
   if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }
 }
 
+// 폰 화면이 꺼지면 크롬이 멈춰서 연결이 끊길 수 있음 → 연결된 동안 화면 켜 둠
+async function keepAwake() {
+  try {
+    if (navigator.wakeLock && !wl) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && connected()) keepAwake(); });
+
+// 15초마다 "살아 있음" 신호: TV 앱이 아무 일 없다고 정리되는 것을 막고, 끊김을 빨리 알아챔
+setInterval(() => {
+  if (!session) return;
+  session.sendMessage(NS, { t: 'ping' }).then(() => { pingFail = 0; }).catch(() => {
+    if (++pingFail >= 2) { pingFail = 0; addLog('TV 응답이 없습니다 (연결 점검)'); }
+  });
+}, 15000);
+
+// 예상 못 한 끊김이면 같은 TV에 자동으로 다시 붙음 (슬라이드는 TV가 'ready'를 보내면 자동 재전송)
+async function tryResume() {
+  if (resuming || !lastSessionId) return;
+  resuming = true;
+  for (let i = 1; i <= 4 && !session && !userStopped; i++) {
+    addLog('자동 재연결 시도 ' + i + '/4');
+    try { await cast.framework.CastContext.getInstance().requestSessionById(lastSessionId); } catch (e) {}
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  resuming = false;
+  addLog(session ? '재연결됨' : '자동 재연결 실패 · "캐스트 시작"을 눌러 주세요');
+}
+
 function bind(s) {
   session = s;
+  try { lastSessionId = s.getSessionId(); } catch (e) {}
+  userStopped = false;
+  keepAwake();
   s.addMessageListener(NS, (ns, msg) => onRecv(msg));
   setState('연결됨', 'ok');
   try {
@@ -253,7 +281,11 @@ if (TEST) {
     ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, e => {
       const S = cast.framework.SessionState;
       if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) bind(ctx.getCurrentSession());
-      if (e.sessionState === S.SESSION_ENDED) { session = null; receiverReady = false; setState('연결 끊김', 'bad'); }
+      if (e.sessionState === S.SESSION_ENDED) {
+        session = null; receiverReady = false; setState('연결 끊김', 'bad');
+        addLog('연결이 끊겼습니다' + (e.errorCode ? ' (' + e.errorCode + ')' : ''));
+        if (!userStopped) tryResume();
+      }
     });
     $('#cast').onclick = async () => {
       const r = await ctx.requestSession();
