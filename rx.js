@@ -44,13 +44,14 @@ function press(name) {
 }
 
 let cur = null;
+let curDeck = null; // TV가 지금 가지고 있는 슬라이드의 지문 (폰이 다시 붙을 때 같은 슬라이드면 다시 안 받음 → 보던 장 유지)
 function handle(raw) {
   let m; try { m = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
   if (!m) return;
   switch (m.t) {
-    case 'hello': reply({ t: 'ready' }); break;
+    case 'hello': reply({ t: 'ready', deck: curDeck }); break;
     case 'ping': reply({ t: 'pong' }); break;
-    case 'begin': cur = { id: m.id, parts: [], got: 0 }; log('begin'); break;
+    case 'begin': cur = { id: m.id, parts: [], got: 0, hash: m.hash || null }; log('begin'); break;
     case 'chunk':
       if (cur && cur.id === m.id) {
         cur.parts[m.i] = m.d; cur.got++;
@@ -61,6 +62,7 @@ function handle(raw) {
       if (cur && cur.id === m.id) {
         const html = cur.parts.join('');
         log('end: chunks ' + cur.got + ', ' + html.length + ' chars');
+        curDeck = cur.hash;
         cur = null;
         f.onload = () => { log('slide loaded'); reply({ t: 'loaded' }); setTimeout(() => { dbg.hidden = true; }, 6000); };
         f.srcdoc = html;
@@ -100,7 +102,7 @@ function keepTvAwake() {
 
 if (TEST) {
   bcIn.onmessage = e => handle(e.data);
-  reply({ t: 'ready' });
+  reply({ t: 'ready', deck: curDeck });
 } else if (PRESENT) {
   // 화면 보내기(미러링): 등록 없이 모든 크롬캐스트에서 됨. 폰/PC 크롬이 이 화면을 그려서 TV로 보냄
   log('present mode');
@@ -108,7 +110,7 @@ if (TEST) {
     pconns.add(c);
     c.onmessage = e => handle(e.data);
     c.onclose = c.onterminate = () => pconns.delete(c);
-    reply({ t: 'ready' });
+    reply({ t: 'ready', deck: curDeck });
   };
   if (navigator.presentation && navigator.presentation.receiver) {
     navigator.presentation.receiver.connectionList.then(list => {
@@ -124,7 +126,7 @@ if (TEST) {
   s.onload = () => {
     ctx = cast.framework.CastReceiverContext.getInstance();
     ctx.addCustomMessageListener(NS, e => handle(e.data));
-    ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
+    ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready', deck: curDeck }); });
     ctx.start({ disableIdleTimeout: true, customNamespaces: { [NS]: cast.framework.system.MessageType.JSON } });
     log('cast started');
     keepTvAwake();

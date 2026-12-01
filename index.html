@@ -107,7 +107,9 @@ const bcIn = TEST ? new BroadcastChannel('html-cast-test-r') : null;
 const NS = 'urn:x-cast:com.htmlcast';
 const APP_ID = '115C4F1E';
 let deck = null, session = null, pconn = null, receiverReady = false;
-let lastSessionId = null, userStopped = false, resuming = false, pingFail = 0, wl = null;
+let lastSessionId = null, userStopped = false, resuming = false, pingFail = 0, wl = null, boundSession = null, lastRecover = 0;
+// 슬라이드 내용이 같은지 알아보는 짧은 지문 (TV에 이미 같은 슬라이드가 있으면 다시 안 보내서 보던 장이 유지됨)
+function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + '-' + s.length; }
 
 const KEYS = {
   next: ['ArrowRight', 39], prev: ['ArrowLeft', 37],
@@ -136,6 +138,7 @@ function send(o) {
   }
   if (session) return session.sendMessage(NS, o).catch(e => {
     addLog('전송 실패: ' + String(e && e.code || e));
+    if (o && (o.t === 'key' || o.t === 'ping')) recoverSoon(); // 폰이 깨어난 뒤 연결 정보가 낡았을 때 스스로 다시 붙음
   });
   return Promise.resolve();
 }
@@ -159,7 +162,7 @@ async function sendDeck() {
   const prog = $('#prog'); prog.hidden = false; prog.max = n; prog.value = 0;
   setState('전송 중…');
   addLog('전송 시작: ' + deck.html.length + '자, ' + n + '조각');
-  await send({ t: 'begin', id });
+  await send({ t: 'begin', id, hash: deck.hash });
   for (let i = 0; i < n; i++) {
     await send({ t: 'chunk', id, i, d: deck.html.slice(i * SIZE, (i + 1) * SIZE) });
     prog.value = i + 1;
@@ -172,7 +175,13 @@ function onRecv(raw) {
   let m; try { m = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
   if (!m) return;
   if (m.t === 'log') addLog('TV: ' + m.m);
-  if (m.t === 'ready') { receiverReady = true; setState('연결됨', 'ok'); sendDeck(); }
+  if (m.t === 'ready') {
+    receiverReady = true; setState('연결됨', 'ok');
+    if (deck && m.deck && m.deck === deck.hash) {
+      $('#prog').hidden = true; setState('TV에 표시 중', 'ok');
+      addLog('TV에 이미 같은 슬라이드가 있어 다시 보내지 않습니다 (보던 장 유지)');
+    } else sendDeck();
+  }
   if (m.t === 'loaded') { $('#prog').hidden = true; setState('TV에 표시 중', 'ok'); }
 }
 
@@ -184,7 +193,7 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  if (connected()) keepAwake();
+  if (connected()) { keepAwake(); send({ t: 'ping' }); } // 깨어나자마자 연결이 살아 있는지 확인, 낡았으면 스스로 다시 붙음
   else if (!userStopped && lastSessionId) tryResume(); // 화면이 다시 켜지면 끊겼던 TV에 자동으로 다시 붙음
 });
 
@@ -192,7 +201,7 @@ document.addEventListener('visibilitychange', () => {
 setInterval(() => {
   if (!session) return;
   session.sendMessage(NS, { t: 'ping' }).then(() => { pingFail = 0; }).catch(() => {
-    if (++pingFail >= 2) { pingFail = 0; addLog('TV 응답이 없습니다 (연결 점검)'); }
+    if (++pingFail >= 2) { pingFail = 0; addLog('TV 응답이 없습니다 (연결 점검)'); recoverSoon(); }
   });
 }, 15000);
 
@@ -200,13 +209,25 @@ setInterval(() => {
 async function tryResume() {
   if (resuming || !lastSessionId) return;
   resuming = true;
-  for (let i = 1; i <= 4 && !session && !userStopped; i++) {
+  const ctx = cast.framework.CastContext.getInstance();
+  for (let i = 1; i <= 4 && !userStopped; i++) {
     addLog('자동 재연결 시도 ' + i + '/4');
-    try { await cast.framework.CastContext.getInstance().requestSessionById(lastSessionId); } catch (e) {}
+    try { await ctx.requestSessionById(lastSessionId); } catch (e) {}
     await new Promise(r => setTimeout(r, 3000));
+    const cs = ctx.getCurrentSession();
+    if (cs) {
+      bind(cs);
+      try { await cs.sendMessage(NS, { t: 'ping' }); addLog('재연결됨'); resuming = false; return; } catch (e) {}
+    }
   }
   resuming = false;
-  addLog(session ? '재연결됨' : '자동 재연결 실패 · "캐스트 시작"을 눌러 주세요');
+  addLog('자동 재연결 실패 · "캐스트 시작"을 눌러 주세요 (TV에 슬라이드가 남아 있으면 그대로 이어집니다)');
+}
+function recoverSoon() {
+  if (Date.now() - lastRecover < 8000 || resuming || userStopped) return;
+  lastRecover = Date.now();
+  addLog('연결이 끊긴 것 같아 다시 붙는 중…');
+  tryResume();
 }
 
 function bind(s) {
@@ -214,7 +235,7 @@ function bind(s) {
   try { lastSessionId = s.getSessionId(); } catch (e) {}
   userStopped = false;
   keepAwake();
-  s.addMessageListener(NS, (ns, msg) => onRecv(msg));
+  if (boundSession !== s) { s.addMessageListener(NS, (ns, msg) => onRecv(msg)); boundSession = s; }
   setState('연결됨', 'ok');
   try {
     const o = s.getSessionObj();
@@ -225,7 +246,7 @@ function bind(s) {
 }
 
 function loadDeck(name, html) {
-  deck = { name, html };
+  deck = { name, html, hash: hashStr(html) };
   $('#fname').textContent = name + ' (' + Math.round(html.length / 1024) + ' KB)';
   $('#prev').srcdoc = html;
   if (connected()) sendDeck();
@@ -243,7 +264,10 @@ $('#sample').onclick = async () => {
 };
 
 // remote
-function remote(k) { send({ t: 'key', k }); press($('#prev'), k); }
+function remote(k) {
+  if (!TEST && !connected() && !userStopped && lastSessionId) { addLog('TV와 연결이 끊겨 있어 다시 붙는 중… 잠시 뒤 다시 눌러 주세요'); tryResume(); }
+  send({ t: 'key', k }); press($('#prev'), k);
+}
 document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => remote(b.dataset.k));
 document.addEventListener('keydown', e => {
   const map = { ArrowRight: 'next', PageDown: 'next', ' ': 'next', ArrowLeft: 'prev', PageUp: 'prev', Home: 'first', End: 'last' };
