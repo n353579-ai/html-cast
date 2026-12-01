@@ -71,6 +71,33 @@ function handle(raw) {
   }
 }
 
+// TV 화면보호기/대기로 앱이 내려가는 것을 막음 (안드로이드 TV는 영상·소리가 없으면 약 5분 뒤 정리하는 경우가 있음)
+// ① 화면 켜 둠 요청 ② 눈에 안 띄는 작은 영상을 계속 재생 (캔버스 스트림, 파일 없음)
+function keepTvAwake() {
+  try {
+    if (navigator.wakeLock) {
+      const req = function () {
+        navigator.wakeLock.request('screen').then(function (l) {
+          l.addEventListener('release', function () { setTimeout(req, 1000); });
+          log('wakeLock on');
+        }).catch(function (e) { log('wakeLock fail ' + e.name); });
+      };
+      req();
+    } else { log('wakeLock n/a'); }
+  } catch (e) { log('wakeLock err ' + e.message); }
+  try {
+    const c = document.createElement('canvas'); c.width = 240; c.height = 160;
+    const g = c.getContext('2d'); let n = 0;
+    setInterval(function () { g.fillStyle = 'rgb(' + (n++ % 2 ? 2 : 0) + ',0,0)'; g.fillRect(0, 0, 240, 160); }, 500);
+    const v = document.createElement('video');
+    v.muted = true; v.loop = true; v.autoplay = true; v.setAttribute('playsinline', '');
+    v.srcObject = c.captureStream(2);
+    v.style.cssText = 'position:fixed;right:0;bottom:0;width:240px;height:160px;opacity:0.02;pointer-events:none;z-index:-1';
+    document.body.appendChild(v);
+    v.play().then(function () { log('keepalive video on'); }).catch(function (e) { log('video fail ' + e.name); });
+  } catch (e) { log('keepalive err ' + e.message); }
+}
+
 if (TEST) {
   bcIn.onmessage = e => handle(e.data);
   reply({ t: 'ready' });
@@ -100,6 +127,7 @@ if (TEST) {
     ctx.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { log('sender connected'); reply({ t: 'ready' }); });
     ctx.start({ disableIdleTimeout: true, customNamespaces: { [NS]: cast.framework.system.MessageType.JSON } });
     log('cast started');
+    keepTvAwake();
     // 아무 일 없다고 정리되지 않도록 주기적으로 상태 갱신
     setInterval(function () { try { ctx.setApplicationState('슬라이드 표시 중'); } catch (e) {} }, 30000);
   };
