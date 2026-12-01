@@ -182,7 +182,11 @@ async function keepAwake() {
     if (navigator.wakeLock && !wl) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); }
   } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && connected()) keepAwake(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (connected()) keepAwake();
+  else if (!userStopped && lastSessionId) tryResume(); // 화면이 다시 켜지면 끊겼던 TV에 자동으로 다시 붙음
+});
 
 // 15초마다 "살아 있음" 신호: TV 앱이 아무 일 없다고 정리되는 것을 막고, 끊김을 빨리 알아챔
 setInterval(() => {
